@@ -107,6 +107,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .name { font-weight: 500; overflow-wrap: anywhere; }
 .meta { font-family: var(--font-data); font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .meta .errtext { color: var(--bad); }
+.imgscale { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--muted); font-size: 0.8rem; }
+.imgscale input { width: 120px; accent-color: var(--accent); }
+.imgscale output { min-width: 3.5em; font-family: var(--font-data); }
 .ctrls { display: flex; gap: 4px; }
 .ctrls button { padding: 4px 0; width: 36px; min-height: 36px; font-family: var(--font-data); }
 .row[draggable="true"] .pos { cursor: grab; }
@@ -193,17 +196,17 @@ input[type="number"] { width: 4.2rem; text-align: center; }
 <main>
   <header>
     <h1>PDF Merger</h1>
-    <p class="lede">Combine PDFs in the order you set, or open one to view and print it. Files stay in this browser and are never uploaded.</p>
+    <p class="lede">Combine PDFs and PNG/JPG images in the order you set, then preview, print, or save them together. Files stay in this browser and are never uploaded.</p>
   </header>
 
-  <section id="drop" class="drop" aria-label="Add PDF files">
-    <p><strong>Drop PDF files here</strong></p>
+  <section id="drop" class="drop" aria-label="Add PDF or image files">
+    <p><strong>Drop PDF, PNG, or JPG files here</strong></p>
     <p class="hint">or choose them from your device</p>
     <div class="actions">
-      <button type="button" class="primary" id="pick">Choose PDFs</button>
+      <button type="button" class="primary" id="pick">Choose files</button>
       <button type="button" class="link" id="sample">Load two sample PDFs</button>
     </div>
-    <input id="file" type="file" accept="application/pdf,.pdf" multiple hidden>
+    <input id="file" type="file" accept="application/pdf,.pdf,image/png,image/jpeg,.png,.jpg,.jpeg" multiple hidden>
   </section>
 
   <ol id="list" class="list" aria-label="Files to merge, in order"></ol>
@@ -289,9 +292,16 @@ input[type="number"] { width: 4.2rem; text-align: center; }
     statusEl.textContent = msg || "";
   }
   function isPdf(f) { return f.type === "application/pdf" || /\.pdf$/i.test(f.name); }
+  function isImage(f) { return f.type === "image/png" || f.type === "image/jpeg" || /\.(png|jpe?g)$/i.test(f.name); }
+  function isSupported(f) { return isPdf(f) || isImage(f); }
+  function imageFormat(f) {
+    if (f.type === "image/png") return "PNG";
+    if (f.type === "image/jpeg") return "JPG";
+    return /\.png$/i.test(f.name) ? "PNG" : "JPG";
+  }
 
   async function addBuffer(name, buf) {
-    var item = { id: nextId++, name: name, size: buf.byteLength, bytes: buf, pages: 0, error: "" };
+    var item = { id: nextId++, name: name, size: buf.byteLength, bytes: buf, kind: "pdf", pages: 0, error: "" };
     try {
       var doc = await PDFLib.PDFDocument.load(buf, { ignoreEncryption: true });
       item.pages = doc.getPageCount();
@@ -299,20 +309,46 @@ input[type="number"] { width: 4.2rem; text-align: center; }
       item.error = "Could not read this file. It may be damaged or password-protected.";
     }
     files.push(item);
+    return item;
+  }
+
+  async function addImageBuffer(name, buf, format) {
+    var item = {
+      id: nextId++, name: name, size: buf.byteLength, bytes: buf, kind: "image",
+      format: format, scale: 100, rotation: 0, pages: 1, error: ""
+    };
+    try {
+      var doc = await PDFLib.PDFDocument.create();
+      var image = format === "PNG" ? await doc.embedPng(buf) : await doc.embedJpg(buf);
+      item.width = image.width;
+      item.height = image.height;
+    } catch (e) {
+      item.error = "Could not read this image. Use a valid PNG or JPG file.";
+    }
+    files.push(item);
+    return item;
   }
 
   async function addFiles(fileList) {
     var arr = Array.prototype.slice.call(fileList);
-    var pdfs = arr.filter(isPdf);
-    var skipped = arr.length - pdfs.length;
-    if (!pdfs.length) { setStatus("No PDF files found in that selection.", "bad"); return; }
-    setStatus("Reading " + pdfs.length + " file" + (pdfs.length > 1 ? "s" : "") + "…");
-    for (var i = 0; i < pdfs.length; i++) {
-      await addBuffer(pdfs[i].name, await pdfs[i].arrayBuffer());
+    var accepted = arr.filter(isSupported);
+    var skipped = arr.length - accepted.length;
+    if (!accepted.length) { setStatus("Choose PDF, PNG, or JPG files.", "bad"); return []; }
+    setStatus("Reading " + accepted.length + " file" + (accepted.length > 1 ? "s" : "") + "…");
+    var added = [];
+    for (var i = 0; i < accepted.length; i++) {
+      var file = accepted[i];
+      var bytes = await file.arrayBuffer();
+      if (isPdf(file)) {
+        added.push(await addBuffer(file.name, bytes));
+      } else {
+        added.push(await addImageBuffer(file.name, bytes, imageFormat(file)));
+      }
     }
     invalidate();
     render();
-    setStatus(skipped ? skipped + " non-PDF file" + (skipped > 1 ? "s were" : " was") + " skipped." : "");
+    setStatus(skipped ? skipped + " unsupported file" + (skipped > 1 ? "s were" : " was") + " skipped." : "");
+    return added;
   }
 
   async function makeSample(title, pages) {
@@ -365,15 +401,41 @@ input[type="number"] { width: 4.2rem; text-align: center; }
       if (f.error) {
         var s = document.createElement("span"); s.className = "errtext"; s.textContent = f.error;
         meta.appendChild(s);
+      } else if (f.kind === "image") {
+        meta.textContent = f.format + " · " + f.width + " × " + f.height + " px · " +
+          f.scale + "% · " + f.rotation + "° · " + fmtSize(f.size);
       } else {
         meta.textContent = f.pages + (f.pages === 1 ? " page" : " pages") + " · " + fmtSize(f.size);
       }
       info.appendChild(name); info.appendChild(meta);
 
+      if (f.kind === "image" && !f.error) {
+        var scaleControl = document.createElement("div"); scaleControl.className = "imgscale";
+        var scaleLabel = document.createElement("label"); scaleLabel.htmlFor = "scale-" + f.id; scaleLabel.textContent = "Scale";
+        var scaleInput = document.createElement("input");
+        scaleInput.id = "scale-" + f.id;
+        scaleInput.type = "range"; scaleInput.min = "10"; scaleInput.max = "200"; scaleInput.step = "1";
+        scaleInput.value = f.scale; scaleInput.setAttribute("aria-label", "Scale " + f.name);
+        var scaleOutput = document.createElement("output"); scaleOutput.htmlFor = scaleInput.id; scaleOutput.textContent = f.scale + "%";
+        scaleInput.addEventListener("input", function (item, output) {
+          return function () { item.scale = Number(this.value); output.textContent = item.scale + "%"; invalidate(); };
+        }(f, scaleOutput));
+        scaleControl.appendChild(scaleLabel); scaleControl.appendChild(scaleInput); scaleControl.appendChild(scaleOutput);
+        info.appendChild(scaleControl);
+      }
+
       var ctrls = document.createElement("div"); ctrls.className = "ctrls";
       var vb = btn("View " + f.name, "View", function () { viewFile(f.id); }, !!f.error);
       vb.className = "viewbtn";
       ctrls.appendChild(vb);
+      if (f.kind === "image" && !f.error) {
+        ctrls.appendChild(btn("Rotate " + f.name + " left 90 degrees", "↶", function () {
+          f.rotation = (f.rotation + 270) % 360; invalidate(); render();
+        }));
+        ctrls.appendChild(btn("Rotate " + f.name + " right 90 degrees", "↷", function () {
+          f.rotation = (f.rotation + 90) % 360; invalidate(); render();
+        }));
+      }
       ctrls.appendChild(btn("Move " + f.name + " up", "↑", function () { move(f.id, -1); }, i === 0));
       ctrls.appendChild(btn("Move " + f.name + " down", "↓", function () { move(f.id, 1); }, i === files.length - 1));
       ctrls.appendChild(btn("Remove " + f.name, "✕", function () { remove(f.id); }));
@@ -411,8 +473,8 @@ input[type="number"] { width: 4.2rem; text-align: center; }
     barEl.hidden = files.length === 0;
     $("totals").innerHTML = "<strong>" + good.length + "</strong> file" + (good.length === 1 ? "" : "s") +
       " · <strong>" + pages + "</strong> pages · ~" + fmtSize(bytes);
-    $("merge").disabled = good.length < 2;
-    $("previewBtn").disabled = good.length < 2;
+    $("merge").disabled = good.length < 1;
+    $("previewBtn").disabled = good.length < 1;
   }
   function clearTargets() {
     Array.prototype.forEach.call(listEl.querySelectorAll(".target"), function (el) { el.classList.remove("target"); });
@@ -450,10 +512,15 @@ input[type="number"] { width: 4.2rem; text-align: center; }
   async function buildMerged() {
     if (lastBlob) return lastBlob;
     var good = files.filter(function (f) { return !f.error; });
-    if (good.length < 2) throw new Error("Add at least two readable PDFs");
+    if (good.length < 1) throw new Error("Add at least one readable PDF or image");
     var out = await PDFLib.PDFDocument.create();
     var labels = [];
     for (var i = 0; i < good.length; i++) {
+      if (good[i].kind === "image") {
+        await addImagePage(out, good[i]);
+        labels.push(good[i].name);
+        continue;
+      }
       var src = await PDFLib.PDFDocument.load(good[i].bytes, { ignoreEncryption: true });
       var copied = await out.copyPages(src, src.getPageIndices());
       var name = good[i].name;
@@ -463,6 +530,34 @@ input[type="number"] { width: 4.2rem; text-align: center; }
     pageLabels = labels;
     lastBlob = new Blob([data], { type: "application/pdf" });
     return lastBlob;
+  }
+
+  async function addImagePage(doc, file) {
+    var embedded = file.format === "PNG" ? await doc.embedPng(file.bytes) : await doc.embedJpg(file.bytes);
+    var rotation = file.rotation % 360;
+    var quarterTurn = rotation === 90 || rotation === 270;
+    var rotatedWidth = quarterTurn ? embedded.height : embedded.width;
+    var rotatedHeight = quarterTurn ? embedded.width : embedded.height;
+    var pageSize = rotatedWidth > rotatedHeight ? [792, 612] : [612, 792];
+    var page = doc.addPage(pageSize);
+    var fit = Math.min((pageSize[0] - 72) / rotatedWidth, (pageSize[1] - 72) / rotatedHeight);
+    var width = embedded.width * fit * file.scale / 100;
+    var height = embedded.height * fit * file.scale / 100;
+    var radians = rotation * Math.PI / 180;
+    var cos = Math.cos(radians), sin = Math.sin(radians);
+    var corners = [
+      [0, 0], [width * cos, width * sin], [-height * sin, height * cos],
+      [width * cos - height * sin, width * sin + height * cos]
+    ];
+    var minX = Math.min.apply(null, corners.map(function (p) { return p[0]; }));
+    var maxX = Math.max.apply(null, corners.map(function (p) { return p[0]; }));
+    var minY = Math.min.apply(null, corners.map(function (p) { return p[1]; }));
+    var maxY = Math.max.apply(null, corners.map(function (p) { return p[1]; }));
+    page.drawImage(embedded, {
+      x: (pageSize[0] - (maxX - minX)) / 2 - minX,
+      y: (pageSize[1] - (maxY - minY)) / 2 - minY,
+      width: width, height: height, rotate: PDFLib.degrees(rotation)
+    });
   }
 
   async function withBusy(msg, fn) {
@@ -679,7 +774,9 @@ input[type="number"] { width: 4.2rem; text-align: center; }
 
   function invalidate() {
     lastBlob = null;
-    if (V.kind === "merged") closeViewer();
+    if (V.kind === "merged" || (V.kind === "file" && files.some(function (f) {
+      return f.id === V.fileId && f.kind === "image";
+    }))) closeViewer();
   }
 
   async function viewFile(id) {
@@ -688,6 +785,17 @@ input[type="number"] { width: 4.2rem; text-align: center; }
     if (!window.pdfjsLib) { setStatus("The viewer did not load. Reload the page and try again.", "bad"); return; }
     setStatus("Opening " + f.name + "…");
     try {
+      if (f.kind === "image") {
+        var doc = await PDFLib.PDFDocument.create();
+        await addImagePage(doc, f);
+        var imageData = await doc.save();
+        await openViewer({
+          kind: "file", fileId: id, data: imageData, title: f.name,
+          sub: "1 image · " + f.width + " × " + f.height + " px · " + fmtSize(f.size), labels: [f.name]
+        });
+        setStatus("");
+        return;
+      }
       await openViewer({
         kind: "file", fileId: id, data: new Uint8Array(f.bytes.slice(0)), title: f.name,
         sub: f.pages + (f.pages === 1 ? " page" : " pages") + " · " + fmtSize(f.size), labels: []
@@ -885,18 +993,15 @@ input[type="number"] { width: 4.2rem; text-align: center; }
   if ("launchQueue" in window) {
     launchQueue.setConsumer(async function (params) {
       if (!params.files || !params.files.length) return;
-      var added = [];
+      var launchedFiles = [];
       for (var i = 0; i < params.files.length; i++) {
         try {
-          var file = await params.files[i].getFile();
-          await addBuffer(file.name, await file.arrayBuffer());
-          added.push(files[files.length - 1]);
+          launchedFiles.push(await params.files[i].getFile());
         } catch (e) {}
       }
+      var added = await addFiles(launchedFiles);
       if (!added.length) return;
-      invalidate();
-      render();
-      setStatus("");
+      if (added.length !== 1 || added[0].error) return;
       if (added.length === 1 && !added[0].error) viewFile(added[0].id);
     });
   }

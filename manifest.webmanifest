@@ -1,7 +1,7 @@
 {
   "name": "PDF Merger",
   "short_name": "PDF Merger",
-  "description": "View, print and merge PDFs. Files stay on your computer.",
+  "description": "View and merge PDFs and images. Files stay on your computer.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -27,6 +27,13 @@
       "accept": {
         "application/pdf": [
           ".pdf"
+        ],
+        "image/png": [
+          ".png"
+        ],
+        "image/jpeg": [
+          ".jpg",
+          ".jpeg"
         ]
       },
       "launch_type": "single-client"

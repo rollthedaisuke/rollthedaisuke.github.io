@@ -1,6 +1,6 @@
 // Serves the app from a local cache so it opens instantly and works offline.
 // Cached copies refresh in the background, so changes appear the next time the app is opened.
-const CACHE = "pdf-merger-v2";
+const CACHE = "pdf-merger-v3";
 const ASSETS = ["./", "./index.html", "./pink.html", "./manifest.webmanifest", "./pink.webmanifest", "./icon-192.png", "./icon-512.png", "./pink-icon-192.png", "./pink-icon-512.png", "./pdf-lib.min.js", "./pdf.min.js", "./pdf.worker.min.js"];
 
 self.addEventListener("install", (e) => {
