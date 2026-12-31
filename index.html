@@ -107,12 +107,14 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .name { font-weight: 500; overflow-wrap: anywhere; }
 .meta { font-family: var(--font-data); font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .meta .errtext { color: var(--bad); }
-.imgscale { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--muted); font-size: 0.8rem; }
+.imgscale { display: flex; align-items: center; gap: 8px; margin-top: 6px; color: var(--muted); font-size: 0.8rem; flex-wrap: wrap; }
 .imgscale input { width: 120px; accent-color: var(--accent); }
+.imgscale input[type="number"] { width: 4.2rem; min-height: 28px; padding: 2px 6px; }
+.imgscale button { min-height: 28px; padding: 2px 8px; font-size: 0.8rem; }
 .imgscale output { min-width: 3.5em; font-family: var(--font-data); }
 .ctrls { display: flex; gap: 4px; }
 .ctrls button { padding: 4px 0; width: 36px; min-height: 36px; font-family: var(--font-data); }
-.row[draggable="true"] .pos { cursor: grab; }
+.pos { cursor: grab; }
 
 .bar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
@@ -389,11 +391,10 @@ input[type="number"] { width: 4.2rem; text-align: center; }
     files.forEach(function (f, i) {
       var li = document.createElement("li");
       li.className = "row" + (f.error ? " err" : "");
-      li.draggable = true;
       li.dataset.id = f.id;
 
       var pos = document.createElement("span");
-      pos.className = "pos"; pos.textContent = String(i + 1).padStart(2, "0");
+      pos.className = "pos"; pos.textContent = String(i + 1).padStart(2, "0"); pos.draggable = true;
 
       var info = document.createElement("div"); info.className = "info";
       var name = document.createElement("div"); name.className = "name"; name.textContent = f.name;
@@ -417,10 +418,26 @@ input[type="number"] { width: 4.2rem; text-align: center; }
         scaleInput.type = "range"; scaleInput.min = "10"; scaleInput.max = "200"; scaleInput.step = "1";
         scaleInput.value = f.scale; scaleInput.setAttribute("aria-label", "Scale " + f.name);
         var scaleOutput = document.createElement("output"); scaleOutput.htmlFor = scaleInput.id; scaleOutput.textContent = f.scale + "%";
-        scaleInput.addEventListener("input", function (item, output) {
-          return function () { item.scale = Number(this.value); output.textContent = item.scale + "%"; invalidate(); };
-        }(f, scaleOutput));
-        scaleControl.appendChild(scaleLabel); scaleControl.appendChild(scaleInput); scaleControl.appendChild(scaleOutput);
+        var scaleNumber = document.createElement("input");
+        scaleNumber.type = "number"; scaleNumber.min = scaleInput.min; scaleNumber.max = scaleInput.max; scaleNumber.step = scaleInput.step;
+        scaleNumber.value = f.scale; scaleNumber.setAttribute("aria-label", "Scale percentage for " + f.name);
+        function setImageScale(value) {
+          value = Math.max(Number(scaleInput.min), Math.min(Number(scaleInput.max), Math.round(value)));
+          f.scale = value;
+          scaleInput.value = value;
+          scaleNumber.value = value;
+          scaleOutput.textContent = value + "%";
+          invalidate();
+        }
+        scaleInput.addEventListener("input", function () { setImageScale(Number(this.value)); });
+        scaleNumber.addEventListener("change", function () {
+          var value = this.value === "" ? f.scale : Number(this.value);
+          setImageScale(Number.isFinite(value) ? value : f.scale);
+        });
+        var scale100 = btn("Set scale to 100% for " + f.name, "100%", function () { setImageScale(100); });
+        var fitToPage = btn("Fit " + f.name + " to page", "Fit to page", function () { setImageScale(100); });
+        scaleControl.appendChild(scaleLabel); scaleControl.appendChild(scaleInput); scaleControl.appendChild(scaleNumber);
+        scaleControl.appendChild(scaleOutput); scaleControl.appendChild(scale100); scaleControl.appendChild(fitToPage);
         info.appendChild(scaleControl);
       }
 
